@@ -1,4 +1,4 @@
-function renderNoteEditorView(root, { note, onBack, onDelete, onTogglePin }) {
+function renderNoteEditorView(root, { note, onBack, onDelete, onTogglePin, restoreState }) {
   root.innerHTML = `
     <div class="view-col">
       <header class="editor-header">
@@ -125,9 +125,88 @@ function renderNoteEditorView(root, { note, onBack, onDelete, onTogglePin }) {
 
   root.querySelector('#delete-btn').onclick = () => onDelete(note.id)
 
+  // --- Remember scroll position & cursor ---------------------------------
+  // If the phone unloads the app while you're in another app, put you back
+  // exactly where you were (only when the app is restoring itself, never when
+  // you open a note by tapping it from the list).
+  const stateKey = 'notes_editor_state_' + note.id
+  const editorScroll = root.querySelector('#editor-scroll')
+  let ready = !restoreState // don't overwrite saved state while we're restoring it
+  let userTouched = false
+  let stateTimer = null
+
+  function saveEditorState() {
+    clearTimeout(stateTimer)
+    stateTimer = null
+    if (!ready) return
+    Store.set(stateKey, {
+      scrollTop: bodyInput.scrollTop,
+      editorScroll: editorScroll.scrollTop,
+      selStart: bodyInput.selectionStart,
+      selEnd: bodyInput.selectionEnd,
+      focused:
+        document.activeElement === bodyInput ? 'body' : document.activeElement === titleInput ? 'title' : null,
+      savedAt: Date.now(),
+    })
+  }
+  function scheduleStateSave() {
+    if (!ready || stateTimer) return
+    stateTimer = setTimeout(saveEditorState, 200)
+  }
+  function onSelectionChange() {
+    if (document.activeElement === bodyInput || document.activeElement === titleInput) scheduleStateSave()
+  }
+  function onHidden() {
+    if (document.visibilityState === 'hidden') saveEditorState()
+  }
+
+  bodyInput.addEventListener('scroll', scheduleStateSave)
+  editorScroll.addEventListener('scroll', scheduleStateSave)
+  bodyInput.addEventListener('input', scheduleStateSave)
+  titleInput.addEventListener('input', scheduleStateSave)
+  document.addEventListener('selectionchange', onSelectionChange)
+  document.addEventListener('visibilitychange', onHidden)
+  window.addEventListener('pagehide', saveEditorState)
+
+  if (restoreState) {
+    const saved = Store.get(stateKey)
+    const markTouched = () => {
+      userTouched = true
+      ready = true
+    }
+    ;['touchstart', 'pointerdown', 'keydown', 'wheel'].forEach((ev) =>
+      root.addEventListener(ev, markTouched, { once: true, passive: true })
+    )
+
+    const apply = () => {
+      if (userTouched || !saved) return
+      const len = bodyInput.value.length
+      try {
+        bodyInput.setSelectionRange(Math.min(saved.selStart || 0, len), Math.min(saved.selEnd || 0, len))
+        if (saved.focused === 'body') bodyInput.focus({ preventScroll: true })
+      } catch (e) {}
+      editorScroll.scrollTop = saved.editorScroll || 0
+      bodyInput.scrollTop = saved.scrollTop || 0 // set last: focusing can move it
+    }
+    // The panel may not be laid out yet, so re-apply a few times until it sticks.
+    requestAnimationFrame(() => {
+      apply()
+      requestAnimationFrame(apply)
+    })
+    setTimeout(apply, 120)
+    setTimeout(() => {
+      apply()
+      ready = true
+    }, 400)
+  }
+
   return {
     destroy() {
       clearTimeout(historyTimer)
+      clearTimeout(stateTimer)
+      document.removeEventListener('selectionchange', onSelectionChange)
+      document.removeEventListener('visibilitychange', onHidden)
+      window.removeEventListener('pagehide', saveEditorState)
     },
   }
 }

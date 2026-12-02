@@ -121,3 +121,9 @@ where is_deleted = true
 - No database/schema changes are needed.
 - Limitation: creating a *new* note still needs a connection. Two devices
   editing the same note at the same moment is still last-save-wins.
+
+- **Back button:** opening a note/screen adds a browser-history entry, so the
+  phone's Back (or swipe-back) returns to the notes list instead of closing the
+  app. Back from the list exits as usual.
+- **Scroll & cursor:** when the app restores itself after being unloaded, the
+  open note's scroll position and cursor are restored too.

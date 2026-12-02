@@ -4,7 +4,7 @@
 //
 // Bump VERSION whenever you deploy new files, so old caches get cleaned up.
 // (Even if you forget, files refresh in the background on each launch.)
-const VERSION = 'notes-v1'
+const VERSION = 'notes-v2'
 const SHELL = [
   'index.html',
   'manifest.webmanifest',

@@ -6,6 +6,11 @@
   let sidebarDestroy = null
   let notesListController = null
   let notesChangeBound = false
+  let inDetailHistory = false // is there a browser-history entry for the open note/screen?
+  let pendingEditorRestore = null // noteId whose scroll/cursor should be restored on next render
+
+  // If the browser handed us a leftover "detail" history entry, start clean.
+  if (history.state && history.state.notesView) history.replaceState(null, '')
   const VIEW_RESTORE_MAX_AGE_MS = 2 * 60 * 60 * 1000 // reopen last screen if left < 2h ago
 
   function shell() {
@@ -23,13 +28,44 @@
     shellEl.classList.toggle('detail-open', mainContent !== null)
     // remember where the user is, so a cold restart can put them back
     if (Auth.user) Store.set('notes_view_' + Auth.user.id, { view: mainContent, savedAt: Date.now() })
+    if (!mainContent || mainContent.type !== 'editor' || mainContent.noteId !== pendingEditorRestore) {
+      pendingEditorRestore = null
+    }
+    syncHistory()
   }
+
+  // Phone/browser Back should step back inside the app (note -> list) instead
+  // of closing it. Opening a note/screen adds one history entry; going back
+  // to the list removes it.
+  function syncHistory() {
+    if (mainContent !== null && !inDetailHistory) {
+      history.pushState({ notesView: 'detail' }, '')
+      inDetailHistory = true
+    } else if (mainContent === null && inDetailHistory) {
+      inDetailHistory = false
+      history.back()
+    }
+  }
+
+  window.addEventListener('popstate', () => {
+    if (!inDetailHistory) return // we caused this ourselves (in-app Back button)
+    inDetailHistory = false
+    if (renderedFor !== 'signedin' || mainContent === null) return
+    Notes.flushNow()
+    mainContent = null
+    updateShellState()
+    renderMain()
+    renderSidebar()
+  })
 
   function restoreView(userId) {
     const saved = Store.get('notes_view_' + userId)
     if (!saved || !saved.view || Date.now() - saved.savedAt > VIEW_RESTORE_MAX_AGE_MS) return
     const v = saved.view
-    if (v.type === 'editor' && v.noteId && Notes.get(v.noteId)) mainContent = v
+    if (v.type === 'editor' && v.noteId && Notes.get(v.noteId)) {
+      mainContent = v
+      pendingEditorRestore = v.noteId
+    }
     else if (v.type === 'settings' || v.type === 'trash') mainContent = v
   }
 
@@ -129,6 +165,7 @@
           renderSidebar()
         },
         onTogglePin: (id, pinned) => Notes.togglePin(id, pinned),
+        restoreState: pendingEditorRestore === note.id,
       })
       currentDestroy = result.destroy
       return
@@ -176,9 +213,9 @@
     const hydrated = Notes.hydrate(userId)
     restoreView(userId)
     if (hydrated) {
+      updateShellState() // first, so the panel is visible/laid out when the editor builds
       renderSidebar()
       renderMain()
-      updateShellState()
     }
 
     if (!notesChangeBound) {
@@ -200,9 +237,9 @@
 
     if (!hydrated) {
       restoreView(userId)
+      updateShellState()
       renderSidebar()
       renderMain()
-      updateShellState()
     } else if (mainContent && mainContent.type === 'editor') {
       const after = Notes.get(mainContent.noteId)
       if (!after) {
